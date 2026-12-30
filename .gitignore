@@ -1,0 +1,21 @@
+# Moorhen assets from version 0.1.0 of this package. They now live in a shared folder
+# outside the repository (see moorhen_jupyter/paths.py).
+moorhen_jupyter/site/moorhen.js
+moorhen_jupyter/site/moorhen.js.LICENSE.txt
+moorhen_jupyter/site/*.moorhen.js
+moorhen_jupyter/site/MoorhenAssets/
+
+# Python
+__pycache__/
+*.egg-info/
+build/
+dist/
+.ipynb_checkpoints/
+
+# JavaScript build of the JupyterLab extension.
+# moorhen_jupyter/labextension/ is the built extension and IS committed,
+# so that users can install without Node.js.
+node_modules/
+lib/
+.yarn/
+*.tsbuildinfo

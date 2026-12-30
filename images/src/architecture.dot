@@ -1,0 +1,15 @@
+digraph G {
+  rankdir=LR; bgcolor="white";
+  node [shape=box, style="rounded,filled", fillcolor="#f4f4f4", fontname="Helvetica", fontsize=16, margin="0.25,0.15"];
+  edge [fontname="Helvetica", fontsize=14];
+  subgraph cluster_k { label="Jupyter kernel"; fontname="Helvetica"; fontsize=14; color="#999999";
+    view [label="MoorhenView\nload_model, load_mtz,\ncentre_on, save_model"]; }
+  subgraph cluster_b { label="Browser (JupyterLab)"; fontname="Helvetica"; fontsize=14; color="#999999";
+    wid [label="Widget front end\nor Moorhen panel"];
+    pg  [label="Wrapper page in an iframe\n<moorhen-web-component>"]; }
+  subgraph cluster_s { label="Jupyter server"; fontname="Helvetica"; fontsize=14; color="#999999";
+    ext [label="Server extension\n/moorhen/ with isolation headers"]; }
+  view -> wid [label="files and commands", dir=both];
+  wid -> pg  [label="postMessage", dir=both];
+  ext -> pg  [label="page + WebAssembly"];
+}

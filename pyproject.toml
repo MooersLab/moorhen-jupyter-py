@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "moorhen-jupyter"
+version = "0.2.0"
+description = "Show the Moorhen molecular graphics program inside a Jupyter notebook"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Blaine Mooers", email = "blaine-mooers@ou.edu" }]
+dependencies = ["ipython", "anywidget>=0.9"]
+classifiers = [
+    "Framework :: Jupyter",
+    "Framework :: Jupyter :: JupyterLab :: 4",
+    "Framework :: Jupyter :: JupyterLab :: Extensions :: Prebuilt",
+    "Programming Language :: Python :: 3",
+]
+
+[project.urls]
+Homepage = "https://github.com/MooersLab/moorhen-jupyter-py"
+
+[tool.setuptools]
+packages = ["moorhen_jupyter"]
+
+[tool.setuptools.package-data]
+moorhen_jupyter = ["site/index.html", "static/*", "labextension/**/*"]
+
+# These files make JupyterLab find the extension and switch on the server extension.
+# They are installed by "pip install ." but not by an editable install ("pip install -e .").
+[tool.setuptools.data-files]
+"share/jupyter/labextensions/moorhen-jupyter" = ["moorhen_jupyter/labextension/package.json", "install.json"]
+"share/jupyter/labextensions/moorhen-jupyter/static" = ["moorhen_jupyter/labextension/static/*"]
+"etc/jupyter/jupyter_server_config.d" = ["jupyter-config/server-config/moorhen_jupyter.json"]

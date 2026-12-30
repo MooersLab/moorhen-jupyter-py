@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Moorhen for Jupyter</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: sans-serif; }
+  #status { position: fixed; left: 8px; bottom: 6px; z-index: 10; font-size: 12px;
+            background: rgba(255,255,255,0.85); padding: 2px 8px; border-radius: 4px; }
+  #status.error { background: #ffd6d6; }
+</style>
+</head>
+<body>
+<div id="status">Starting Moorhen...</div>
+<script type="module">
+// Wrapper page that embeds the Moorhen web component.
+//
+// 1. Data named in the URL are loaded at start-up.
+//    Query parameters (all optional; model, map, diffmap, mtz and file may be repeated):
+//      model=URL          coordinates (.pdb, .ent, .cif, .mmcif)
+//      map=URL            CCP4/MRC map
+//      diffmap=URL        CCP4/MRC difference map
+//      mtz=URL            MTZ file with map coefficients
+//      f, phi             column labels for the 2mFo-DFc map   (default FWT, PHWT)
+//      df, dphi           column labels for the mFo-DFc map    (default DELFWT, PHDELWT; df=none skips it)
+//      file=URL           any file; Moorhen decides what it is from its name and contents
+//      tutorial=1..4      load a tutorial data set that ships with Moorhen
+//      centre=CHAIN/RESNUM   or  centre=CHAIN/RESNUM/ATOM
+//      style=bonds|ribbons   how models are drawn when loaded
+//      scene=model-building|general   Moorhen start-up scene
+//      slab=NUMBER        thickness in angstroms of the clipping slab around the view centre
+//      viewonly=1         hide the editing menus
+//
+// 2. A parent page (the MoorhenView widget) can send commands with postMessage:
+//      { moorhenJupyter: true, id, cmd, args }  ->  { moorhenJupyter: true, id, ok, result | error }
+//    Commands: load, centre, slab, list, get_model. The page posts { event: "ready" } when it can take them.
+import { registerMoorhenWebComponent } from "./moorhen.js";
+
+const statusEl = document.getElementById("status");
+const say = (text, isError = false) => {
+  statusEl.style.display = "";
+  statusEl.textContent = text;
+  statusEl.classList.toggle("error", isError);
+  window.moorhenStatus = text;
+  if (!isError) setTimeout(() => { if (statusEl.textContent === text) statusEl.style.display = "none"; }, 8000);
+};
+const params = new URLSearchParams(window.location.search);
+const absolute = (u) => new URL(u, window.location.href).href;
+const tellParent = (message) => {
+  if (window.parent !== window) window.parent.postMessage({ moorhenJupyter: true, ...message }, "*");
+};
+
+if (!window.crossOriginIsolated) {
+  // Moorhen 1.2 passes SharedArrayBuffer to its workers and hangs without isolation, so stop early.
+  say("Moorhen cannot start because this page is not cross-origin isolated. " +
+      "Use a Chromium browser, or start Jupyter with the isolation headers (see README.md), " +
+      "or open this page in its own browser tab.", true);
+  window.moorhenFailed = "not cross-origin isolated";
+  tellParent({ event: "failed", error: window.moorhenFailed });
+  throw new Error("not cross-origin isolated");
+}
+
+registerMoorhenWebComponent();
+const element = document.createElement("moorhen-web-component");
+element.id = "moorhen";
+element.setAttribute("url-prefix", "MoorhenAssets");
+element.setAttribute("width", String(window.innerWidth));
+element.setAttribute("height", String(window.innerHeight));
+if (params.get("viewonly") === "1") element.setAttribute("view-only", "true");
+const scenes = { "model-building": "Model Building", general: "General" };
+if (scenes[params.get("scene")]) element.setAttribute("startup-scene", scenes[params.get("scene")]);
+document.body.appendChild(element);
+window.addEventListener("resize", () => {
+  element.setAttribute("width", String(window.innerWidth));
+  element.setAttribute("height", String(window.innerHeight));
+});
+
+const mtzMaps = (c = {}) => {
+  const maps = [{ columns: { F: c.f || "FWT", PHI: c.phi || "PHWT" }, active: true }];
+  const df = c.df || "DELFWT";
+  if (df !== "none") maps.push({ columns: { F: df, PHI: c.dphi || "PHDELWT" }, isDifference: true });
+  return maps;
+};
+const urlColumns = { f: params.get("f"), phi: params.get("phi"), df: params.get("df"), dphi: params.get("dphi") };
+
+let instance = null;
+const loaded = [];          // everything loaded so far, in order
+window.moorhenLoaded = loaded;
+
+// Turns one description { kind, url | data, filename, columns } into what instance.files.loadFiles takes.
+const toSource = (item) => {
+  const from = item.data !== undefined ? { data: item.data, filename: item.filename }
+                                        : { url: absolute(item.url), ...(item.filename ? { filename: item.filename } : {}) };
+  if (item.kind === "mtz") return { ...from, maps: mtzMaps(item.columns) };
+  if (item.kind === "map") return { ...from, isDifference: false };
+  if (item.kind === "diffmap") return { ...from, isDifference: true };
+  return from;                                  // model, or "file": Moorhen decides
+};
+const loadItems = async (items) => {
+  const result = await instance.files.loadFiles(items.map(toSource), "jupyter");
+  loaded.push(...result);
+  return result;
+};
+const centreOn = (text) => {
+  const [chain, resNum, atom] = String(text).split("/").filter((x) => x !== "");
+  if (atom) instance.centerOnAtom(chain, Number(resNum), atom);
+  else instance.centerOnResidue(chain, Number(resNum));
+};
+const setSlab = (thickness) => {
+  // Uses Moorhen's scene settings, which are not part of its documented interface.
+  const half = Number(thickness) / 2;
+  instance.store.dispatch({ type: "sceneSettings/setClipAndFog",
+                            payload: { doClip: true, autoClip: false, clipStart: half, clipEnd: half } });
+};
+const molecules = () => loaded.filter((x) => x.type === "molecule");
+
+const commands = {
+  load: (args) => loadItems(args.files),
+  centre: (args) => { centreOn(args.target); return true; },
+  slab: (args) => { setSlab(args.thickness); return true; },
+  list: () => loaded,
+  get_model: async (args) => {
+    const all = molecules();
+    const entry = args.unique_id ? all.find((m) => m.uniqueID === args.unique_id) : all.at(args.index ?? -1);
+    if (!entry) throw new Error("No such model is loaded.");
+    const text = await instance.files.save(entry.uniqueID, { format: args.format || "pdb" });
+    return { text, fileName: entry.fileName, uniqueID: entry.uniqueID, modified: instance.files.isModified(entry.uniqueID) };
+  },
+};
+// Commands run one at a time, in the order received, so that a "centre" waits for the "load" before it.
+let chain = Promise.resolve();
+window.addEventListener("message", (event) => {
+  const message = event.data;
+  if (event.source !== window.parent || !message || message.moorhenJupyter !== true || !message.cmd) return;
+  chain = chain.then(async () => {
+    try {
+      if (!commands[message.cmd]) throw new Error(`Unknown command: ${message.cmd}`);
+      const result = await commands[message.cmd](message.args || {});
+      tellParent({ id: message.id, ok: true, result });
+    } catch (err) {
+      say(`Command ${message.cmd} failed: ${err && err.message ? err.message : err}`, true);
+      tellParent({ id: message.id, ok: false, error: String(err && err.message ? err.message : err) });
+    }
+  });
+});
+
+try {
+  instance = await element.getMoorhenInstance();
+  window.moorhenInstance = instance;
+  await instance.execWhenReady(async () => {
+    const styles = { bonds: "CBs", ribbons: "CRs" };
+    if (styles[params.get("style")]) instance.representation.defaultStyle = styles[params.get("style")];
+
+    const items = [];
+    const tutorial = params.get("tutorial");
+    if (tutorial) {
+      const base = "MoorhenAssets/tutorials/moorhen-tutorial-";
+      items.push({ kind: "model", url: `${base}structure-number-${tutorial}.ent` });
+      items.push({ kind: "mtz", url: `${base}map-number-${tutorial}.mtz`, columns: urlColumns });
+    }
+    for (const u of params.getAll("model")) items.push({ kind: "model", url: u });
+    for (const u of params.getAll("map")) items.push({ kind: "map", url: u });
+    for (const u of params.getAll("diffmap")) items.push({ kind: "diffmap", url: u });
+    for (const u of params.getAll("mtz")) items.push({ kind: "mtz", url: u, columns: urlColumns });
+    for (const u of params.getAll("file")) items.push({ kind: "file", url: u });
+
+    if (items.length > 0) {
+      say(`Loading ${items.length} file(s)...`);
+      await loadItems(items);
+    }
+    if (params.get("centre")) centreOn(params.get("centre"));
+    if (params.get("slab")) setSlab(params.get("slab"));
+
+    const nMol = molecules().length;
+    const nMap = loaded.length - nMol;
+    const wantMol = items.filter((x) => x.kind === "model").length;
+    const wantMapFiles = items.filter((x) => ["map", "diffmap", "mtz"].includes(x.kind)).length;
+    if (nMol < wantMol || (wantMapFiles > 0 && nMap < wantMapFiles) || loaded.length < items.length) {
+      say(`Some files did not load. Got ${nMol} model(s) and ${nMap} map(s) from ${items.length} file(s). ` +
+          "Check the file names and the MTZ column labels.", true);
+    } else {
+      say(`Ready. ${nMol} model(s), ${nMap} map(s).`);
+    }
+    window.moorhenReady = true;
+    tellParent({ event: "ready" });
+  });
+} catch (err) {
+  console.error(err);
+  say(`Moorhen failed: ${err && err.message ? err.message : err}`, true);
+  window.moorhenFailed = String(err);
+  tellParent({ event: "failed", error: window.moorhenFailed });
+}
+</script>
+</body>
+</html>
